@@ -107,10 +107,63 @@ impl<'a> Wallet<'a> {
 
     /// Unspent transparent outputs of `addresses` with at least `minconf` confirmations.
     pub fn list_unspent(&self, minconf: u64, addresses: &[String]) -> Result<Vec<Utxo>, RpcError> {
-        let v = self
-            .rpc
-            .read("listunspent", json!([minconf, 9_999_999, addresses]))?;
-        parse_unspent(&v).map_err(|e| RpcError::Protocol(format!("listunspent: {e:#}")))
+        let mut coins = Vec::new();
+        let mut legacy = Vec::new();
+        for address in addresses {
+            if let Some(receiver) = crate::pq::receiver(address) {
+                coins.extend(self.pq_unspent(minconf, address, receiver)?);
+            } else {
+                legacy.push(address);
+            }
+        }
+        if !legacy.is_empty() {
+            let v = self
+                .rpc
+                .read("listunspent", json!([minconf, 9_999_999, legacy]))?;
+            coins.extend(
+                parse_unspent(&v).map_err(|e| RpcError::Protocol(format!("listunspent: {e:#}")))?,
+            );
+        }
+        Ok(coins)
+    }
+
+    /// z_listunspent reports spendable PQ coins without a coinbase flag.
+    /// Check the originating wallet transaction before counting a reward or a refill.
+    fn pq_unspent(
+        &self,
+        minconf: u64,
+        address: &str,
+        receiver: zcash_address::unified::PqReceiver,
+    ) -> Result<Vec<Utxo>, RpcError> {
+        let v = self.rpc.read(
+            "z_listunspent",
+            json!([minconf, 9_999_999, false, [address]]),
+        )?;
+        let entries = v
+            .as_array()
+            .ok_or_else(|| RpcError::Protocol("z_listunspent expected an array".into()))?;
+        let mut coins = Vec::new();
+        for entry in entries {
+            if entry["pool"] != "pq" {
+                return Err(RpcError::Protocol(
+                    "unexpected output in PQ-only z_listunspent".into(),
+                ));
+            }
+            let coin = parse_pq_coin(entry, address, receiver)
+                .map_err(|e| RpcError::Protocol(format!("z_listunspent: {e:#}")))?;
+            coins.push(coin);
+        }
+        // Read each transaction once without retaining the wallet's full transaction hex.
+        coins.sort_unstable_by(|a, b| a.txid.cmp(&b.txid));
+        for group in coins.chunk_by_mut(|a, b| a.txid == b.txid) {
+            let origin = self.rpc.read("gettransaction", json!([group[0].txid]))?;
+            for coin in group {
+                coin.generated = pq_coinbase(&origin, coin, receiver).map_err(|e| {
+                    RpcError::Protocol(format!("gettransaction for {}: {e:#}", coin.txid))
+                })?;
+            }
+        }
+        Ok(coins)
     }
 
     pub fn operation_ids(&self) -> Result<Vec<String>, RpcError> {
@@ -296,6 +349,45 @@ impl<'a> Wallet<'a> {
     pub fn balance(&self, address: &str, minconf: u32) -> Result<Zat, RpcError> {
         let v = self.rpc.read("z_getbalance", json!([address, minconf]))?;
         Zat::from_json(&v).map_err(|e| RpcError::Protocol(format!("z_getbalance: {e:#}")))
+    }
+}
+
+fn parse_pq_coin(
+    entry: &Value,
+    address: &str,
+    receiver: zcash_address::unified::PqReceiver,
+) -> Result<Utxo> {
+    if !crate::pq::contains(str_field(entry, "address")?, receiver) || entry["spendable"] != true {
+        bail!("expected a spendable coin for the requested PQ receiver");
+    }
+    Ok(Utxo {
+        txid: str_field(entry, "txid")?.to_owned(),
+        vout: u64_field(entry, "outindex")?,
+        address: address.to_owned(),
+        amount: Zat::from_json(field(entry, "amount")?)?,
+        confirmations: u64_field(entry, "confirmations")?,
+        generated: false,
+    })
+}
+
+fn pq_coinbase(
+    origin: &Value,
+    coin: &Utxo,
+    receiver: zcash_address::unified::PqReceiver,
+) -> Result<bool> {
+    let output = origin["pqdetails"]
+        .as_array()
+        .and_then(|items| items.iter().find(|o| o["vout"] == coin.vout))
+        .context("missing PQ output in wallet history")?;
+    if output["amountZat"] != coin.amount.0
+        || !crate::pq::contains(str_field(output, "address")?, receiver)
+    {
+        bail!("PQ output does not match wallet history");
+    }
+    match (output["category"].as_str(), origin.get("generated")) {
+        (Some("generate" | "immature"), Some(Value::Bool(true))) => Ok(true),
+        (Some("receive"), None | Some(Value::Bool(false))) => Ok(false),
+        _ => bail!("cannot distinguish a PQ coinbase reward from a payment"),
     }
 }
 

@@ -13,6 +13,15 @@ fn array<'v>(tx: &'v Value, key: &str) -> Result<&'v Vec<Value>> {
         .with_context(|| format!("transaction has no {key:?} array"))
 }
 
+/// zcashd omits empty PQ arrays, even in v7.
+fn pq_entries<'a>(tx: &'a Value, key: &str) -> Result<&'a [Value]> {
+    if tx.get(key).is_none() {
+        return Ok(&[]);
+    }
+    ensure!(tx["version"] == 7, "PQ entries require a v7 transaction");
+    Ok(array(tx, key)?)
+}
+
 /// The actions of a shielded pool section (`orchard` or `ironwood`); absent means none.
 fn actions(tx: &Value, pool: &str) -> Result<usize> {
     match tx.get(pool) {
@@ -70,10 +79,12 @@ pub const MAX_SWEEP_FEE: Zat = Zat(1_000_000);
 /// A coinbase sweep: transparent inputs in, Ironwood notes out, nothing else. When the wallet
 /// reported how much it was shielding, the fee (that value minus what entered Ironwood) must be
 /// at most `MAX_SWEEP_FEE`.
-pub fn check_sweep(tx: &Value, shielding_value: Option<Zat>) -> Result<()> {
+pub fn check_sweep(tx: &Value, shielding_value: Option<Zat>, source: &str) -> Result<()> {
     common(tx)?;
     if let Some(value) = shielding_value {
-        let into_ironwood = -value_balance_zat(tx, "ironwood")?;
+        let into_ironwood = value_balance_zat(tx, "ironwood")?
+            .checked_neg()
+            .context("invalid Ironwood value")?;
         // Amounts are below the 21M ZEC supply cap, so they fit i64.
         let fee = (value.0 as i64).saturating_sub(into_ironwood);
         ensure!(
@@ -84,17 +95,32 @@ pub fn check_sweep(tx: &Value, shielding_value: Option<Zat>) -> Result<()> {
         );
     }
     ensure!(
-        array(tx, "vout")?.is_empty(),
+        array(tx, "vout")?.is_empty() && pq_entries(tx, "pqvout")?.is_empty(),
         "sweep has transparent outputs"
     );
     ensure!(
         actions(tx, "orchard")? == 0,
         "sweep has legacy Orchard actions"
     );
-    ensure!(
-        !array(tx, "vin")?.is_empty(),
-        "sweep has no transparent inputs"
-    );
+    let legacy = array(tx, "vin")?;
+    let pq = pq_entries(tx, "pqvin")?;
+    if crate::pq::receiver(source).is_some() {
+        ensure!(
+            legacy.is_empty() && !pq.is_empty(),
+            "expected only PQ sweep inputs"
+        );
+        for input in pq {
+            ensure!(
+                input["txid"].is_string() && input["vout"].is_u64(),
+                "invalid PQ sweep input"
+            );
+        }
+    } else {
+        ensure!(
+            pq.is_empty() && !legacy.is_empty(),
+            "expected only legacy sweep inputs"
+        );
+    }
     Ok(())
 }
 
@@ -111,29 +137,56 @@ pub fn check_refill(
     common(tx)?;
     // With no transparent inputs, the fee is what leaves the shielded pools minus what the
     // transparent outputs receive.
-    let shielded_out = value_balance_zat(tx, "ironwood")? + value_balance_zat(tx, "orchard")?;
-    let transparent_out: i64 = array(tx, "vout")?
-        .iter()
-        .map(|o| {
-            o.get("valueZat")
-                .and_then(Value::as_i64)
-                .unwrap_or(i64::MAX)
-        })
-        .fold(0i64, |a, b| a.saturating_add(b));
-    let fee = shielded_out.saturating_sub(transparent_out);
+    let shielded_out = value_balance_zat(tx, "ironwood")?
+        .checked_add(value_balance_zat(tx, "orchard")?)
+        .context("shielded value overflow")?;
+    let vout = array(tx, "vout")?;
+    let pq = pq_entries(tx, "pqvout")?;
+    let transparent_out = vout.iter().chain(pq).try_fold(0i64, |total, o| {
+        let value = o["valueZat"]
+            .as_i64()
+            .filter(|v| *v >= 0)
+            .context("invalid transparent output value")?;
+        total
+            .checked_add(value)
+            .context("transparent value overflow")
+    })?;
+    let fee = shielded_out
+        .checked_sub(transparent_out)
+        .context("refill fee overflow")?;
     ensure!(
         fee >= 0 && fee as u64 <= max_fee.0,
         "refill pays a fee of {fee} zatoshis, above fee_headroom {max_fee} ZEC"
     );
     ensure!(
-        array(tx, "vin")?.is_empty(),
+        array(tx, "vin")?.is_empty() && pq_entries(tx, "pqvin")?.is_empty(),
         "refill spends transparent inputs"
     );
     ensure!(
         value_balance_zat(tx, "orchard")? >= 0,
         "refill moves value into the legacy Orchard pool"
     );
-    let vout = array(tx, "vout")?;
+    if let Some(receiver) = crate::pq::receiver(destination) {
+        ensure!(
+            vout.is_empty() && pq.len() == 1,
+            "expected exactly one PQ transparent output"
+        );
+        let out = &pq[0];
+        let mut commitment = String::with_capacity(64);
+        for byte in receiver.commitment() {
+            use std::fmt::Write;
+            write!(commitment, "{byte:02x}")?;
+        }
+        ensure!(
+            out["format"] == 0
+                && out["scheme"] == receiver.scheme().byte()
+                && out["commitment"] == commitment,
+            "refill pays a different PQ receiver"
+        );
+        ensure!(out["valueZat"] == amount.0, "wrong PQ refill amount");
+        return Ok(());
+    }
+    ensure!(pq.is_empty(), "unexpected PQ transparent refill output");
     if !transparent_destination {
         ensure!(
             vout.is_empty(),
@@ -198,10 +251,10 @@ mod tests {
 
     #[test]
     fn accepts_v6_ironwood_sweep() {
-        check_sweep(&v6_sweep(), None).unwrap();
-        check_sweep(&v6_sweep(), Some(Zat(625_260_000))).unwrap();
+        check_sweep(&v6_sweep(), None, "tmPool").unwrap();
+        check_sweep(&v6_sweep(), Some(Zat(625_260_000)), "tmPool").unwrap();
         assert!(
-            check_sweep(&v6_sweep(), Some(Zat(700_000_000))).is_err(),
+            check_sweep(&v6_sweep(), Some(Zat(700_000_000)), "tmPool").is_err(),
             "fee too high"
         );
     }
@@ -213,18 +266,18 @@ mod tests {
             "vShieldedSpend": [], "vShieldedOutput": [{"cv": "00"}],
             "orchard": {"actions": [], "valueBalanceZat": 0}
         });
-        let e = check_sweep(&v5, None).unwrap_err();
+        let e = check_sweep(&v5, None, "tmPool").unwrap_err();
         assert!(e.to_string().contains("version 5"), "{e}");
         let mut sapling_out = v6_sweep();
         sapling_out["vShieldedOutput"] = json!([{"cv": "00"}]);
-        assert!(check_sweep(&sapling_out, None).is_err());
+        assert!(check_sweep(&sapling_out, None, "tmPool").is_err());
     }
 
     #[test]
     fn rejects_stray_transparent_output() {
         let mut tx = v6_sweep();
         tx["vout"] = json!([{"valueZat": 1, "scriptPubKey": {"addresses": ["tmX"]}}]);
-        assert!(check_sweep(&tx, None)
+        assert!(check_sweep(&tx, None, "tmPool")
             .unwrap_err()
             .to_string()
             .contains("transparent outputs"));
@@ -273,9 +326,9 @@ mod tests {
     fn missing_fields_fail_closed() {
         let mut tx = v6_sweep();
         tx.as_object_mut().unwrap().remove("vShieldedOutput");
-        assert!(check_sweep(&tx, None).is_err());
+        assert!(check_sweep(&tx, None, "tmPool").is_err());
         let mut tx = v6_sweep();
         tx["ironwood"] = json!({"valueBalanceZat": 0});
-        assert!(check_sweep(&tx, None).is_err());
+        assert!(check_sweep(&tx, None, "tmPool").is_err());
     }
 }

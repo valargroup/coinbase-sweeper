@@ -65,12 +65,13 @@ impl Job for Sweep {
         startup::check_shielded_address(ctx)?;
         let wallet = ctx.wallet();
         for addr in &self.cfg.coinbase_addresses {
-            if !startup::is_transparent(ctx, addr)? {
+            let pq = crate::pq::receiver(addr).is_some();
+            if !pq && !startup::is_transparent(ctx, addr)? {
                 return Err(StartupError::Refuse(anyhow!(
                     "sweep.coinbase_addresses: {addr} is not a transparent address on this network"
                 )));
             }
-            if !wallet.is_mine(addr, false)? {
+            if !wallet.is_mine(addr, pq)? {
                 return Err(StartupError::Refuse(anyhow!(
                     "sweep.coinbase_addresses: the wallet cannot sign for {addr}"
                 )));
@@ -378,7 +379,7 @@ impl Sweep {
                 )))
             }
         };
-        if let Err(e) = txcheck::check_sweep(&tx, value) {
+        if let Err(e) = txcheck::check_sweep(&tx, value, address) {
             return Err(CycleError::Halt(format!(
                 "sweep {txid} from {address} failed its check: {e:#}"
             )));
