@@ -145,8 +145,11 @@ impl Job for Refill {
         startup::check_shielded_address(ctx)?;
         let dest = &self.cfg.destination;
         let wallet = ctx.wallet();
-        self.transparent_destination = startup::is_transparent(ctx, dest)?;
-        let owned = if self.transparent_destination {
+        let pq = crate::pq::receiver(dest).is_some();
+        self.transparent_destination = pq || startup::is_transparent(ctx, dest)?;
+        let owned = if pq {
+            wallet.is_mine(dest, true)?
+        } else if self.transparent_destination {
             wallet.is_mine(dest, false)?
         } else {
             let receivers = wallet.unified_receivers(dest).map_err(|e| {

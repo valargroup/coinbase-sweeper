@@ -6,6 +6,7 @@ pub mod amount;
 pub mod check;
 pub mod cli;
 pub mod config;
+mod pq;
 pub mod refill;
 pub mod rpc;
 pub mod runner;

@@ -30,7 +30,8 @@ max_backoff_secs = 600
 rejection_pause_secs = 3600
 
 [sweep]
-# Required. The transparent addresses the pool's blocks pay their reward to.
+# List each legacy or PQ-only mining address explicitly. Both can be present.
+# For PQ use zcashd-compat v1.4.1 and see docs/POOL_GUIDE.md.
 coinbase_addresses = ["t1replace-with-your-coinbase-address"]
 min_inputs = 10
 max_wait_blocks = 100
@@ -42,7 +43,8 @@ alert_unswept_zec = 500
 [refill]
 # Required. "top_up" keeps a wallet-owned transparent address between low_water and target.
 mode = "top_up"
-# Required. Where refills go. Here: the pool's own payout address, which this wallet owns.
+# Use a wallet-owned legacy or PQ-only transparent address for top_up.
+# This can differ from the address receiving mining rewards.
 destination = "t1replace-with-your-payout-address"
 low_water = 50
 target = 200

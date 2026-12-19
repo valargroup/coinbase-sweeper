@@ -168,8 +168,8 @@ pub fn source_notes(ctx: &Ctx) -> Result<Option<BTreeSet<String>>, CycleError> {
                 .ok_or_else(|| RpcError::Protocol(format!("z_listunspent returned {v}")))?;
             return notes
                 .iter()
-                // Sprout notes carry no `outindex`; this tool never spends them.
-                .filter(|e| e.get("pool").and_then(Value::as_str) != Some("sprout"))
+                // Neither Sprout nor PQ coins can fund an Ironwood refill.
+                .filter(|e| !matches!(e.get("pool").and_then(Value::as_str), Some("sprout" | "pq")))
                 .map(|e| key(e, "outindex"))
                 .collect::<Option<BTreeSet<String>>>()
                 .map(Some)

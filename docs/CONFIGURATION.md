@@ -45,7 +45,7 @@ environment variable, or point `rpc.cookie_file` at the wallet's cookie file.
 
 | Key | Type | Default | Valid values | Meaning |
 | --- | --- | --- | --- | --- |
-| `coinbase_addresses` | list of strings | required | transparent addresses (`t1...` or `t3...` on mainnet) the wallet can sign for, no duplicates | The addresses the pool's blocks pay their reward to. The tool checks every address with the wallet at startup. |
+| `coinbase_addresses` | list of strings | required | wallet-owned legacy or PQ-only transparent addresses, no duplicates | List each mining address explicitly. Legacy and PQ addresses can share a list. Each address has its own sweep threshold. |
 | `min_inputs` | integer | `10` | 1 to `max_inputs` | An address is swept once it holds at least this many mature rewards... |
 | `max_wait_blocks` | integer | `100` | 0 or more | ...or once its oldest mature reward has waited this many blocks since it matured. With `0`, any mature reward is swept at once. |
 | `max_inputs` | integer | `50` | 1 to 50 | Rewards per sweep transaction. |
@@ -57,7 +57,7 @@ environment variable, or point `rpc.cookie_file` at the wallet's cookie file.
 | Key | Type | Default | Valid values | Meaning |
 | --- | --- | --- | --- | --- |
 | `mode` | string | required | `"top_up"` or `"drain_above"` | `top_up` keeps a wallet-owned transparent address funded. `drain_above` sends everything above `reserve` to the destination. |
-| `destination` | string | required | a transparent address, or a unified address with an Orchard receiver; not `shielded_address` | Where refills go. `top_up` requires a transparent address the wallet owns. Its *payable balance* is its unspent transparent outputs, unconfirmed ones included, except coinbase (rewards, mature or not, cannot pay miners until they are shielded). |
+| `destination` | string | required | a legacy or PQ-only transparent address, or a unified address with an Orchard receiver, distinct from `shielded_address` | `top_up` requires a wallet-owned transparent address. Its payable balance includes unconfirmed receipts and excludes all unshielded coinbase rewards. |
 | `external_destination` | string | none | exactly the same text as `destination` | Required when the wallet does not own `destination` (an external payout wallet). Writing the address twice is deliberate: a typo stops the tool instead of sending money. |
 | `low_water` | amount | none | less than `target` | `top_up` only, required there. A refill happens when the destination's payable balance falls below this. It is a trigger, checked once per cycle, not a floor: a payout larger than the balance above `low_water` can take the balance lower before the next cycle. Set it above your largest single payout run. |
 | `target` | amount | none | more than `low_water` | `top_up` only, required there. A refill sends `target` minus the current payable balance (within the caps). |
@@ -71,9 +71,15 @@ environment variable, or point `rpc.cookie_file` at the wallet's cookie file.
 
 ## Complete examples
 
+For [PQ transparent addresses](POOL_GUIDE.md#pq-transparent-addresses), use
+zcashd-compat v1.4.1 with coinbase-sweeper v0.2.0 or later. Replace either
+transparent placeholder below, or both, with a PQ-only address. Keep
+`shielded_address` Orchard-only. A mixed Orchard and PQ address can receive
+shielded funds and does not select a transparent refill.
+
 The examples follow the setups in [the pool guide](POOL_GUIDE.md#2-which-setup-you-have).
 
-### Setup 1: coinbase to a t-address, payouts from that same t-address
+### Setup 1 with a wallet-owned transparent payout address
 
 Run `sweep` and `refill` in `top_up` mode. The refill destination is the coinbase address
 itself: coinbase outputs there are never counted as payable balance, because they cannot pay
@@ -105,7 +111,7 @@ max_per_transfer = 250
 max_per_day = 1000
 ```
 
-### Setup 2: coinbase to a t-address, payouts from a separate wallet
+### Setup 2 with a separate payout wallet
 
 Run `sweep` and `refill` in `drain_above` mode. The payout wallet is not this wallet, so its
 address is written twice.

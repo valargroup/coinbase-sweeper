@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
+### Added
+
+- Sweep mature PQ transparent rewards into Ironwood with zcashd-compat v1.4.1.
+  Keep legacy addresses alongside PQ-only addresses while migrating.
+- Refill a PQ-only or legacy transparent payout address from Ironwood. The
+  sweeper checks the public receiver, amount and fee after each transfer.
+
+Existing configurations keep working. Source builds require Rust 1.97 or later.
+See the [pool guide](https://github.com/valargroup/coinbase-sweeper/blob/v0.2.0/docs/POOL_GUIDE.md#pq-transparent-addresses)
+for setup and verification.
+
 ## [0.1.0] - 2026-11-26
 
 First release of coinbase-sweeper for Zcash mining pools using zecd with mining-pool

@@ -1,8 +1,8 @@
 [package]
 name = "coinbase-sweeper"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.97"
 publish = false
 description = "Sweeps a mining pool's transparent coinbase into Ironwood and refills its payout wallet"
 license = "MIT OR Apache-2.0"
@@ -17,6 +17,7 @@ serde = { version = "1", features = ["derive"] }
 # arbitrary_precision keeps ZEC amounts as exact decimal text, so no amount passes through f64.
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 toml = "0.8"
+zcash_address = { package = "zakura-address", version = "=7.0.0" }
 # Plain HTTP only: the wallet RPC is expected on localhost or a private network.
 ureq = { version = "2", default-features = false, features = ["json"] }
 

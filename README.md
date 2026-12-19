@@ -1,10 +1,8 @@
 # coinbase-sweeper
 
-A small service for Zcash mining pools. It moves the pool's transparent block rewards into
-Ironwood, and keeps the wallet the pool pays miners from funded out of Ironwood. It is for
-pools whose own software sweeps coinbase into Sapling and cannot be changed quickly. When a
-network upgrade stops deposits into Sapling, such sweeps fail and payouts pause. This tool
-replaces them.
+A service for Zcash mining pools that moves transparent block rewards into Ironwood and
+keeps the payout wallet funded. Starting in v0.2.0 you can switch mining, payouts or both
+to post-quantum (PQ) transparent addresses. Existing legacy configurations still work.
 
 It has two commands, which run on their own or together:
 
@@ -27,7 +25,9 @@ It talks to the wallet over zcashd-style JSON-RPC. Supported:
 - **zecd** with mining-pool support, with transparent receiving enabled (`[pools] transparent = true`);
 - **zcashd** with Ironwood support.
 
-The wallet needs a node that is past the Ironwood activation.
+For PQ transparent addresses use [zcashd-compat v1.4.1](https://github.com/valargroup/zcashd/releases/tag/v1.4.1)
+with a synced Zakura node after NU8 activation. Follow the [pool guide](docs/POOL_GUIDE.md#pq-transparent-addresses)
+to set up a PQ-only address. The zecd instructions cover legacy transparent addresses.
 
 ## Build
 
@@ -36,8 +36,7 @@ Linux binaries for amd64 and arm64. Download your architecture's tarball and
 `SHA256SUMS` into the same directory, then verify it with
 `sha256sum --check --ignore-missing SHA256SUMS` before extracting it.
 
-Requires Rust 1.89 or newer (the lock file uses the standard library's file locking, added
-in 1.89).
+Building from source requires Rust 1.97 or newer.
 
 ```sh
 cargo build --release --locked
@@ -68,7 +67,24 @@ refused, 2 the cycle failed or was skipped.
 - [sweeper.example.toml](sweeper.example.toml): an annotated starting point.
 - [deploy/](deploy/): systemd units, one per command.
 
-## Validation
+## PQ transparent Regtest
+
+Use a zcashd-compat v1.4.1 checkout for the wallet test helpers, the wallet's proving
+parameters and a Zakura v1.10.2 binary. Run from the sweeper checkout.
+
+```sh
+cargo build --locked
+PYTHONPATH=/path/to/zcashd/qa/rpc-tests python3 scripts/regtest-pq.py \
+  --zcashd /path/to/zcashd/bin/zcashd --zakurad /path/to/zakurad \
+  --sweeper "$PWD/target/debug/coinbase-sweeper"
+```
+
+The test creates a temporary wallet, replaces the miner output in one block template
+and submits it to the node. It checks maturity at 99 and 100 confirmations, all four
+legacy/PQ combinations and restarts with pending transfers. Test your pool's own
+block builder separately.
+
+## Legacy transparent validation
 
 Everything below ran on regtest (a private test network). Transaction ids are from those test
 networks and exist nowhere else; they are listed so the runs can be matched to their logs.
@@ -180,4 +196,3 @@ answers were right. The reviewer's questions led to these additions:
 - how to size `alert_unswept_zec`, `max_per_transfer`, `max_per_day` and `min_transfer`;
 - cookie files on remote wallets;
 - address formats.
-

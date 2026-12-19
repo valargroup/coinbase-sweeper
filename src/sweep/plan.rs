@@ -1,4 +1,4 @@
-//! Which coinbase addresses are due for a sweep. Pure functions over `listunspent` output.
+//! Which coinbase addresses are due for a sweep, given their unspent outputs.
 
 use std::collections::HashMap;
 

@@ -1,51 +1,58 @@
 # Pool guide: moving coinbase into Ironwood
 
-This guide is for mining pool operators. It explains what is changing, which setup you have,
-and how to move your pool's coinbase handling to Ironwood with coinbase-sweeper, step by step.
+Use coinbase-sweeper to move mature transparent mining rewards into Ironwood
+and keep your payout wallet funded. Your wallet holds the keys, signs and pays
+the network fee. Your pool software still pays workers.
 
-Three terms, defined once:
+## 1. Choose the reward and payout addresses
 
-- **Sapling** is the older shielded pool most pools move their coinbase into today.
-- **Ironwood** is the newer shielded pool. It is already live on mainnet. A unified address
-  with an Orchard receiver receives Ironwood notes.
-- **Coinbase maturity**: a block reward can only be spent once its block has 100 confirmations.
-  A reward with fewer is "immature"; with 100 or more it is "mature".
+A transparent block reward matures at 100 confirmations. Shield it into Ironwood
+before spending it on transparent payouts. If your pool previously swept into
+Sapling, use a dedicated Orchard-only unified address for Ironwood. Existing
+Sapling funds remain withdrawable through your usual wallet. The sweeper leaves
+them alone.
 
-## 1. What is changing and why it matters to a pool
+### PQ transparent addresses
 
-A network upgrade may stop all new deposits into Sapling, possibly at short notice and with no
-grace period. Many pools pay the block reward to a transparent address and then move ("sweep")
-it into Sapling with `z_shieldcoinbase` before paying miners. Once deposits into Sapling stop,
-those sweeps fail.
+Use coinbase-sweeper v0.2.0 with [zcashd-compat v1.4.1](https://github.com/valargroup/zcashd/releases/tag/v1.4.1)
+and a synced Zakura node after NU8. The old v1.3.6 setup covered legacy rewards.
+You can keep mining to a legacy address, switch only the payout wallet, or
+change both. Confirm your payout software can spend PQ coins before funding it.
 
-What keeps working:
+1. With zcashd running, run `zcashd-wallet-tool` privately with the same
+   data directory, configuration and RPC settings as `zcash-cli`. Save the
+   recovery phrase offline and confirm the requested words. If account creation
+   returns error `-18`, complete this backup first. Back up `wallet.dat` before
+   the first PQ key raises the minimum wallet version.
+2. Follow the [wallet guide](https://github.com/valargroup/zcashd/blob/zcashd-compat/doc/pq-transparent-mining.md#create-the-pool-addresses).
+   For a fresh mining account, issue Orchard first, then call
+   `z_getaddressforaccount` with `[4, ["pq"], 0, "high-volume"]`, substituting
+   your account number for 4. Check that `receiver_types` is exactly `["pq"]`.
+   Save the account number, index and key mode. The first key fixes the mode.
+3. For PQ mining, put that public address in Zakura's `mining.miner_address`
+   or configure your own block builder to pay it. Check a test reward in
+   `gettransaction` under `pqdetails`. A mixed Orchard and PQ address can
+   route rewards to Ironwood instead.
+4. List each mining address in `sweep.coinbase_addresses`. The wildcard
+   selects only legacy rewards. Keep the old address listed until its last
+   reward matures and is swept. Use a separate account's Orchard-only address
+   for `shielded_address` as in section 3.
+5. Set `refill.destination` independently to a legacy or PQ-only payout address.
+   For a new PQ payout address repeat step 2 in the payout wallet with a fresh
+   account. If another wallet owns it, use `drain_above` and repeat the exact
+   address in `refill.external_destination`.
 
-- **Your coinbase is never lost.** Rewards stay at your transparent address, unspent, until you
-  move them into Ironwood. You can do that at any time, before or after the upgrade.
-- Funds already in Sapling stay spendable through your normal payout path.
-
-What stops:
-
-- **Payouts that depend on sweeping into Sapling pause** until your coinbase reaches Ironwood.
-
-The fix is to sweep into Ironwood instead of Sapling, before the upgrade. If your pool software
-can change its sweep destination, that is all you need (see setup 4 below). coinbase-sweeper is
-for pools that cannot change their pool software quickly: it takes over the sweep, and keeps the
-wallet your payouts come from funded.
-
-What the tool is not:
-
-- It does not pay miners. Your pool software keeps doing that, unchanged.
-- It does not hold keys. Your wallet (zecd, or zcashd with Ironwood support) holds the keys and
-  signs every transaction; the tool only asks it to over the wallet's RPC interface.
-- It does not set fees. The wallet pays the standard network fee (ZIP 317).
-- It does not move funds already in Sapling. Pay those out through your normal path.
+At 100 confirmations, the PQ reward changes from `immature` to `generate` in
+`gettransaction`. The wallet lists it in `z_listunspent` with pool `pq`.
+The sweeper matches each coin to wallet history to distinguish rewards from
+ordinary payments. Its `--check` reports immature PQ totals as unknown because
+the wallet omits those rewards from the unspent list.
 
 ## 2. Which setup you have
 
 | Your pool today | What to run |
 | --- | --- |
-| **Setup 1.** Coinbase goes to a transparent address, and miners are paid from that same transparent address (it is refilled from shielded funds). | `sweep`, plus `refill` in `top_up` mode with the destination set to that address. |
+| **Setup 1.** The wallet owns the transparent mining and payout addresses. They may be the same address. | `sweep`, plus `refill` in `top_up` mode with the destination set to the payout address. |
 | **Setup 2.** Coinbase goes to a transparent address, and miners are paid from a separate wallet. | `sweep`, plus `refill` in `drain_above` mode with the destination set to the payout wallet's address. |
 | **Setup 3.** Coinbase is already paid straight into Ironwood. | Nothing. This tool is not needed. |
 | **Setup 4.** Your pool software already sweeps coinbase into a unified address. | Change that destination to an Orchard-only unified address (section 3, step 2). A unified address that also has a Sapling receiver does not qualify: create a new Orchard-only one. This tool is not needed. |
@@ -61,7 +68,7 @@ pay them out through your normal path.
 **Before the first refill (setups 1 and 2).** The pool's Orchard-only address starts empty. The
 first refill can only happen after the first sweep, and after its notes have `refill.minconf`
 confirmations (10 by default, about 4 minutes). Rewards already mature are swept on the first
-cycle, so in practice this is minutes, not days. Keep paying miners from existing funds
+cycle that meets the configured input or age threshold. Keep paying miners from existing funds
 (including Sapling funds, through your normal path) until then.
 
 ## 3. Migration checklist
@@ -86,7 +93,7 @@ tool on the machine that can reach the wallet's RPC port.
    funds in that wallet: refills may spend any of them. The address must have an
    Orchard receiver and no Sapling receiver; the tool checks this at every start.
 
-3. **Build and install the tool** (needs Rust 1.89 or newer):
+3. **Build and install the tool** (needs Rust 1.97 or newer):
 
    ```sh
    cargo build --release --locked
@@ -123,7 +130,7 @@ tool on the machine that can reach the wallet's RPC port.
    `z_shieldcoinbase` into your Sapling address (for example, by removing its shielding
    interval or its shielded address setting). Two sweepers on the same coinbase do no harm to
    funds, but they compete for the same rewards and fail each other's transactions. Leave the
-   step that pays out existing Sapling funds in place while Sapling is open.
+   step that pays out existing Sapling funds in place.
 
 8. **Run one cycle for real**, and watch the log:
 
@@ -158,10 +165,13 @@ tool on the machine that can reach the wallet's RPC port.
     zcash-cli getrawtransaction <txid> 1
     ```
 
-    A sweep shows `"version": 6`, an empty `vout`, empty `vShieldedOutput`, and entries under
-    `ironwood.actions`. A refill to a transparent address shows one `vout` paying your
-    destination and nothing under `vShieldedSpend` or `vShieldedOutput`. The tool checks the
-    same things itself and stops if they do not hold.
+    A sweep spends `vin` (legacy) or `pqvin` (PQ, version 7), has Ironwood
+    actions and has no transparent outputs. Verify the Ironwood credit after
+    fees with `z_getbalanceforaccount` on the dedicated account. A transparent
+    refill has exactly one output in `vout` or `pqvout`. For PQ, match the
+    destination and amount in `gettransaction` under `pqdetails`. Check
+    confirmations for both transfers. An operation ID alone does not show
+    that the transaction confirmed.
 
 ## 4. Rollback
 
@@ -173,8 +183,8 @@ sudo systemctl disable --now coinbase-sweeper-sweep coinbase-sweeper-refill
 
 Funds already in Ironwood stay in your wallet, at the pool's unified address, and stay
 spendable: send them with `z_sendmany` from that address. Rewards not yet swept stay at your
-transparent address. Before the upgrade you can turn your pool software's own sweep back on;
-after it, sweeping into Sapling no longer works.
+transparent address. To resume manual shielding, use the explicit reward
+address and the same Ironwood destination. Check pending transfers first.
 
 ## 5. Monitoring
 
@@ -280,15 +290,11 @@ check would halt the command again. A halt from either command stops both. Likew
 one. On our test network a 50-input sweep paid 0.0026 ZEC and a refill 0.00015 to 0.0002 ZEC.
 
 **What do the transactions reveal?** A sweep spends transparent outputs, so their addresses and
-amounts are public, as with any sweep into Sapling today; what happens in Ironwood afterwards is
-private. A refill to a transparent address reveals the amount and the recipient (it uses the
-`AllowRevealedRecipients` policy); a refill to a shielded address uses `FullPrivacy`.
+amounts are public. A legacy or PQ transparent refill reveals the amount and
+recipient with `AllowRevealedRecipients`. A shielded refill uses `FullPrivacy`.
 
-**What happens at the upgrade height?** Nothing changes for the tool: it never sends to Sapling.
-A transaction built right at the boundary may be refused by the node; the tool logs
-`event=node_rejected`, pauses for `rejection_pause_secs`, and tries again. Nothing is lost.
-
-**zcashd or zecd?** Both work, with the same configuration. Differences you may notice:
+**zcashd or zecd?** Use zcashd-compat v1.4.1 for PQ. For legacy addresses
+both wallets work with the same configuration.
 
 - zecd sends the change of a payout from your transparent payout address to a new address of
   the wallet. In setup 1 the payout address's balance therefore drops by the full amount each
