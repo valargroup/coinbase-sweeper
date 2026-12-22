@@ -2,11 +2,14 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-22
+
 ### Fixed
 
 - `sweep --check` works with zecd while PQ mining rewards are maturing. zecd lists
   those rewards as not spendable, which `--check` treated as an error. It now
-  reports how many there are.
+  reports how many there are. Sweeping PQ rewards with zecd requires v0.12.0-rc5
+  or later.
 
 ## [0.2.0] - 2026-12-19
 

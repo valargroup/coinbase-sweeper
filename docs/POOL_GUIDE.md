@@ -19,6 +19,11 @@ and a synced Zakura node after NU8. The old v1.3.6 setup covered legacy rewards.
 You can keep mining to a legacy address, switch only the payout wallet, or
 change both. Confirm your payout software can spend PQ coins before funding it.
 
+To sweep PQ rewards you can also use coinbase-sweeper v0.2.1 with [zecd v0.12.0-rc5](https://github.com/valargroup/zecd/releases/tag/v0.12.0-rc5)
+or later. Create the address with its [mining instructions](https://github.com/valargroup/zecd/blob/v0.12.0-rc5/docs/OPERATIONS.md)
+in place of steps 1 and 2. Set `sweep.max_inputs` to 20, the most PQ rewards zecd
+spends in one transaction. Use zcashd-compat to refill a PQ payout address.
+
 1. With zcashd running, run `zcashd-wallet-tool` privately with the same
    data directory, configuration and RPC settings as `zcash-cli`. Save the
    recovery phrase offline and confirm the requested words. If account creation
@@ -294,8 +299,9 @@ one. On our test network a 50-input sweep paid 0.0026 ZEC and a refill 0.00015 t
 amounts are public. A legacy or PQ transparent refill reveals the amount and
 recipient with `AllowRevealedRecipients`. A shielded refill uses `FullPrivacy`.
 
-**zcashd or zecd?** Use zcashd-compat v1.4.1 for PQ. For legacy addresses
-both wallets work with the same configuration.
+**zcashd or zecd?** Both can sweep PQ rewards (zecd from v0.12.0-rc5). Use zcashd-compat
+v1.4.1 to refill a PQ payout address. For legacy addresses both wallets work with the
+same configuration.
 
 - zecd sends the change of a payout from your transparent payout address to a new address of
   the wallet. In setup 1 the payout address's balance therefore drops by the full amount each

@@ -27,7 +27,8 @@ It talks to the wallet over zcashd-style JSON-RPC. Supported:
 
 For PQ transparent addresses use [zcashd-compat v1.4.1](https://github.com/valargroup/zcashd/releases/tag/v1.4.1)
 with a synced Zakura node after NU8 activation. Follow the [pool guide](docs/POOL_GUIDE.md#pq-transparent-addresses)
-to set up a PQ-only address. The zecd instructions cover legacy transparent addresses.
+to set up a PQ-only address. To sweep PQ rewards you can also use [zecd v0.12.0-rc5](https://github.com/valargroup/zecd/releases/tag/v0.12.0-rc5)
+or later. Use zcashd-compat to refill a PQ payout address.
 
 ## Build
 
