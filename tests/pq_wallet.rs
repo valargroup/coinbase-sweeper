@@ -1,4 +1,4 @@
-//! zcashd-compat exposes PQ transparent coins through the unified wallet RPCs.
+//! zcashd-compat and zecd expose PQ transparent coins through the unified wallet RPCs.
 
 mod common;
 
@@ -27,7 +27,7 @@ fn coin(txid: &str, confirmations: u32) -> Value {
 
 fn history(f: &FakeRpc) {
     f.on("gettransaction", |p| {
-        let reward = p[0] == "reward";
+        let reward = p[0].as_str().unwrap().starts_with("reward");
         let category = if reward { "generate" } else { "receive" };
         Reply::Ok(json!({"confirmations": 100, "generated": reward,
             "pqdetails":[{"vout":2,"category":category,"address":PQ,"amountZat":400000000}]}))
@@ -78,6 +78,53 @@ fn mixed_sources_query_separate_wallet_indexes_and_shield_explicitly() {
     );
     assert_eq!(f.calls("z_shieldcoinbase"), 1);
     assert_eq!(f.params("z_shieldcoinbase")[0][0], PQ);
+}
+
+/// zecd lists rewards before they mature, marked as not spendable. zcashd leaves them out.
+#[test]
+fn check_counts_immature_rewards_that_the_wallet_lists() {
+    let immature = |txid: &str, confirmations| {
+        let mut c = coin(txid, confirmations);
+        c["spendable"] = json!(false);
+        c
+    };
+    let check = |coins: Value| {
+        let f = healthy_sweep_wallet(0);
+        history(&f);
+        f.on("z_listunspent", move |_| Reply::Ok(coins.clone()));
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = sweep_config(dir.path(), &f.url, "");
+        fs::write(&cfg, fs::read_to_string(&cfg).unwrap().replace(TADDR, PQ)).unwrap();
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_coinbase-sweeper"))
+            .args(["sweep", "--config", cfg.to_str().unwrap(), "--check"])
+            .env("SWEEPER_RPC_PASSWORD", "pw")
+            .output()
+            .unwrap();
+        let text = [out.stdout, out.stderr].concat();
+        (out.status.code(), String::from_utf8(text).unwrap())
+    };
+
+    let (code, out) = check(json!([coin("reward", 100), immature("reward-2", 99)]));
+    assert_eq!(code, Some(0), "{out}");
+    assert!(
+        out.contains("mature_unswept=1 mature_amount=4.00000000"),
+        "{out}"
+    );
+    assert!(
+        out.contains("immature=1 immature_amount=4.00000000"),
+        "{out}"
+    );
+
+    let (code, out) = check(json!([coin("reward", 100)]));
+    assert_eq!(code, Some(0), "{out}");
+    assert!(out.contains("immature=unknown"), "{out}");
+
+    // A mature reward or an ordinary payment that cannot be spent is still an error.
+    for odd in [immature("reward", 100), immature("payment", 5)] {
+        let (code, out) = check(json!([odd]));
+        assert_eq!(code, Some(2), "{out}");
+        assert!(out.contains("the wallet cannot spend"), "{out}");
+    }
 }
 
 #[test]

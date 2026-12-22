@@ -45,8 +45,9 @@ change both. Confirm your payout software can spend PQ coins before funding it.
 At 100 confirmations, the PQ reward changes from `immature` to `generate` in
 `gettransaction`. The wallet lists it in `z_listunspent` with pool `pq`.
 The sweeper matches each coin to wallet history to distinguish rewards from
-ordinary payments. Its `--check` reports immature PQ totals as unknown because
-the wallet omits those rewards from the unspent list.
+ordinary payments. zcashd-compat omits immature PQ rewards from the unspent list,
+so `--check` reports their totals as unknown. zecd lists them, so `--check` counts
+them.
 
 ## 2. Which setup you have
 
