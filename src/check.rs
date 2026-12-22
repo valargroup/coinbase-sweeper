@@ -79,8 +79,8 @@ fn write_report(ctx: &Ctx, command: Command, out: &mut dyn Write) -> Result<()> 
                     .iter()
                     .filter(|u| u.confirmations >= COINBASE_MATURITY)
                     .collect();
-                // z_listunspent omits immature PQ rewards.
-                if crate::pq::receiver(addr).is_some() {
+                // zcashd's z_listunspent omits immature PQ rewards, so none listed means unknown.
+                if crate::pq::receiver(addr).is_some() && mine.len() == mature.len() {
                     writeln!(out, "coinbase address={addr} mature_unswept={} mature_amount={} immature=unknown immature_amount=unknown",
                         mature.len(), mature.iter().map(|u| u.amount).sum::<crate::amount::Zat>())?;
                     continue;

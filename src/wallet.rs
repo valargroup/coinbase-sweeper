@@ -1,6 +1,7 @@
 //! Typed wrappers over the wallet RPC calls the tool uses. Every response is parsed strictly:
 //! a field the tool depends on that is missing or malformed is an error, never a default.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -127,7 +128,7 @@ impl<'a> Wallet<'a> {
         Ok(coins)
     }
 
-    /// z_listunspent reports spendable PQ coins without a coinbase flag.
+    /// z_listunspent reports PQ coins without a coinbase flag.
     /// Check the originating wallet transaction before counting a reward or a refill.
     fn pq_unspent(
         &self,
@@ -143,6 +144,7 @@ impl<'a> Wallet<'a> {
             .as_array()
             .ok_or_else(|| RpcError::Protocol("z_listunspent expected an array".into()))?;
         let mut coins = Vec::new();
+        let mut unspendable = HashSet::new();
         for entry in entries {
             if entry["pool"] != "pq" {
                 return Err(RpcError::Protocol(
@@ -151,6 +153,9 @@ impl<'a> Wallet<'a> {
             }
             let coin = parse_pq_coin(entry, address, receiver)
                 .map_err(|e| RpcError::Protocol(format!("z_listunspent: {e:#}")))?;
+            if entry["spendable"] != true {
+                unspendable.insert((coin.txid.clone(), coin.vout));
+            }
             coins.push(coin);
         }
         // Read each transaction once without retaining the wallet's full transaction hex.
@@ -161,6 +166,15 @@ impl<'a> Wallet<'a> {
                 coin.generated = pq_coinbase(&origin, coin, receiver).map_err(|e| {
                     RpcError::Protocol(format!("gettransaction for {}: {e:#}", coin.txid))
                 })?;
+                // zecd also lists rewards that have not matured. Any other coin the wallet
+                // cannot spend is unexpected.
+                let immature = coin.generated && coin.confirmations < COINBASE_MATURITY;
+                if unspendable.contains(&(coin.txid.clone(), coin.vout)) && !immature {
+                    return Err(RpcError::Protocol(format!(
+                        "z_listunspent: the wallet cannot spend {}:{}",
+                        coin.txid, coin.vout
+                    )));
+                }
             }
         }
         Ok(coins)
@@ -357,8 +371,8 @@ fn parse_pq_coin(
     address: &str,
     receiver: zcash_address::unified::PqReceiver,
 ) -> Result<Utxo> {
-    if !crate::pq::contains(str_field(entry, "address")?, receiver) || entry["spendable"] != true {
-        bail!("expected a spendable coin for the requested PQ receiver");
+    if !crate::pq::contains(str_field(entry, "address")?, receiver) {
+        bail!("expected a coin for the requested PQ receiver");
     }
     Ok(Utxo {
         txid: str_field(entry, "txid")?.to_owned(),

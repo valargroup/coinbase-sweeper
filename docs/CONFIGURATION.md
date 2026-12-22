@@ -72,7 +72,8 @@ environment variable, or point `rpc.cookie_file` at the wallet's cookie file.
 ## Complete examples
 
 For [PQ transparent addresses](POOL_GUIDE.md#pq-transparent-addresses), use
-zcashd-compat v1.4.1 with coinbase-sweeper v0.2.0 or later. Replace either
+zcashd-compat v1.4.1 with coinbase-sweeper v0.2.0 or later. To sweep PQ rewards you
+can also use zecd v0.12.0-rc5 with coinbase-sweeper v0.2.1 or later. Replace either
 transparent placeholder below, or both, with a PQ-only address. Keep
 `shielded_address` Orchard-only. A mixed Orchard and PQ address can receive
 shielded funds and does not select a transparent refill.
